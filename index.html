@@ -34,6 +34,9 @@ button{font:inherit;font-weight:700;min-height:44px;padding:0 20px;border-radius
 .sv{min-height:40px;padding:0 16px;background:var(--ok);color:#fff;border-radius:10px;font-size:14px}
 .sv.done{background:transparent;color:var(--ok);border:1px solid var(--ok)}
 #zipbox{margin-top:14px}#zipbox .go{width:100%}
+.rt{min-height:40px;padding:0 16px;background:var(--pink);color:#fff;border-radius:10px;font-size:14px}
+.why{font-size:13px;color:var(--bad);margin-top:2px}.why:empty{display:none}
+#retryall{width:100%;margin-top:14px}
 .hint{font-size:13px;color:var(--mute);margin:8px 2px 0}
 .note{font-size:13px;color:var(--mute);margin-top:24px;line-height:1.7}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -57,6 +60,7 @@ button{font:inherit;font-weight:700;min-height:44px;padding:0 20px;border-radius
   </div>
 
   <ul id="list"></ul>
+  <button class="ghost" id="retryall" type="button" hidden>실패한 영상 모두 재시도</button>
   <div id="zipbox" hidden>
     <button class="go" id="zip" type="button">전체 영상 한 번에 저장</button>
     <p class="hint">저장할 때마다 확인 창이 뜨면 크롬 설정 → 다운로드 → "다운로드 위치 묻기"를 꺼 주세요. 그러면 창 없이 한 번에 모두 저장됩니다. 빠진 영상은 해당 줄의 "저장" 버튼으로 다시 받을 수 있어요.</p>
@@ -73,7 +77,7 @@ button{font:inherit;font-weight:700;min-height:44px;padding:0 20px;border-radius
 <script>
 {
 const $=s=>document.querySelector(s);
-const ta=$('#urls'),list=$('#list'),btn=$('#start'),cnt=$('#count'),zipBox=$('#zipbox'),zipBtn=$('#zip');
+const ta=$('#urls'),list=$('#list'),btn=$('#start'),cnt=$('#count'),zipBox=$('#zipbox'),zipBtn=$('#zip'),retryAll=$('#retryall');
 const API='https://www.tikwm.com/api/';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -106,14 +110,25 @@ function fname(d,i){
 }
 
 async function getInfo(url,hd){
-  for(let a=0;a<3;a++){
-    const r=await fetch(API,{method:'POST',body:new URLSearchParams({url,hd:hd?'1':'0'})});
-    const j=await r.json();
+  let last='';
+  for(let a=0;a<4;a++){
+    if(a)await sleep(2000*a);
+    let j;
+    try{
+      const r=await fetch(API,{method:'POST',body:new URLSearchParams({url,hd:hd?'1':'0'})});
+      j=await r.json();
+    }catch(e){last='net';continue}
     if(j.code===0&&j.data)return j.data;
-    if(/limit/i.test(j.msg||'')){await sleep(1500*(a+1));continue}
-    throw new Error(j.msg||'정보를 찾지 못했어요');
+    if(/limit|busy|frequen/i.test(j.msg||'')){last='limit';continue}
+    const err=new Error(j.msg||'영상 정보를 찾지 못했어요');err.why='bad';throw err;
   }
-  throw new Error('요청 제한에 걸렸어요. 잠시 후 다시 시도하세요');
+  const err=new Error(last==='limit'?'요청이 몰려 잠시 막혔어요':'정보 서버(tikwm) 연결 실패');err.why=last;throw err;
+}
+function reason(e){
+  if(e.why==='net')return '정보 서버 연결이 잠깐 끊겼어요. 재시도하면 대개 됩니다';
+  if(e.why==='limit')return '요청이 몰려 잠시 막혔어요. 몇 초 뒤 재시도하세요';
+  if(e.why==='dl')return '영상 파일을 받지 못했어요. 재시도하거나 직접 여세요';
+  return '영상을 찾지 못했어요 (삭제·비공개·지역 제한 또는 잘못된 주소): '+e.message;
 }
 
 async function save(url,name,bar){
@@ -157,41 +172,64 @@ zipBtn.addEventListener('click',async()=>{
   zipBtn.disabled=false;zipBtn.textContent='전체 영상 한 번에 저장';
 });
 
-btn.addEventListener('click',async()=>{
-  const urls=parse();
-  if(!urls.length){cnt.textContent='틱톡·도우인 주소를 찾지 못했어요';return}
-  const hd=$('#q').value==='hd';
-  btn.disabled=true;files=[];zipBox.hidden=true;
-  list.innerHTML=urls.map((u,i)=>`<li class="item"><span class="num">${i+1}</span><div><div class="t">대기 중</div><div class="u">${esc(u)}</div><div class="bar"><i></i></div></div><span class="st">대기</span></li>`).join('');
-  const rows=[...list.children];
-  let ok=0;
-  for(let i=0;i<urls.length;i++){
-    const li=rows[i],t=li.querySelector('.t'),st=li.querySelector('.st'),bar=li.querySelector('.bar i');
-    st.className='st';st.textContent='정보 확인 중…';
-    li.scrollIntoView({block:'nearest',behavior:'smooth'});
-    try{
-      const d=await getInfo(urls[i],hd);
-      t.textContent=(d.author?'@'+d.author.unique_id+' · ':'')+(d.title||'(제목 없음)');
-      if(d.images&&d.images.length&&!d.play){
-        st.className='st bad';
-        st.innerHTML=`사진 게시물 · ${d.images.map((im,k)=>`<a href="${esc(im)}" target="_blank" rel="noopener">${k+1}</a>`).join(' ')}`;
-      }else{
-        const cands=[hd&&d.hdplay,d.play,`https://www.tikwm.com/video/media/${hd?'hdplay':'play'}/${d.id}.mp4`].filter(Boolean).map(abs);
-        const name=fname(d,i);
-        st.textContent='다운로드 중…';
-        let blob=null;
-        for(const c of cands){try{blob=await save(c,name,bar);break}catch(e){}}
-        if(blob){files[i]={blob,name};bar.style.width='100%';st.className='st ok';st.innerHTML=`<button class="sv" type="button" data-i="${i}">저장</button>`;ok++}
-        else{st.className='st bad';st.innerHTML=`<a href="${esc(cands[0])}" target="_blank" rel="noopener">직접 열기</a>`}
-      }
-    }catch(e){
-      st.className='st bad';st.textContent='실패';
-      t.textContent=e.message||'오류';
+let urls=[],hdSel=true;
+async function processItem(i){
+  const li=list.children[i],t=li.querySelector('.t'),st=li.querySelector('.st'),bar=li.querySelector('.bar i'),why=li.querySelector('.why');
+  st.className='st';st.textContent='정보 확인 중…';why.textContent='';bar.style.width='0';
+  li.scrollIntoView({block:'nearest',behavior:'smooth'});
+  let cands=[];
+  try{
+    const d=await getInfo(urls[i],hdSel);
+    t.textContent=(d.author&&d.author.unique_id?'@'+d.author.unique_id+' · ':'')+(d.title||'(제목 없음)');
+    if(d.images&&d.images.length&&!d.play){
+      st.className='st bad';
+      st.innerHTML=`사진 게시물 · ${d.images.map((im,k)=>`<a href="${esc(im)}" target="_blank" rel="noopener">${k+1}</a>`).join(' ')}`;
+      return false;
     }
+    cands=[hdSel&&d.hdplay,d.play,`https://www.tikwm.com/video/media/${hdSel?'hdplay':'play'}/${d.id}.mp4`].filter(Boolean).map(abs);
+    const name=fname(d,i);
+    st.textContent='다운로드 중…';
+    let blob=null;
+    for(let a=0;a<2&&!blob;a++)for(const c of cands){try{blob=await save(c,name,bar);break}catch(e){}}
+    if(!blob){const e=new Error('dl');e.why='dl';throw e}
+    files[i]={blob,name};bar.style.width='100%';
+    st.className='st ok';st.innerHTML=`<button class="sv" type="button" data-i="${i}">저장</button>`;
+    return true;
+  }catch(e){
+    files[i]=null;
+    if(t.textContent==='대기 중')t.textContent='실패';
+    why.textContent=reason(e);
+    st.className='st bad';
+    st.innerHTML=`<button class="rt" type="button" data-i="${i}">재시도</button>`+(cands[0]?` <a href="${esc(cands[0])}" target="_blank" rel="noopener">직접 열기</a>`:'');
+    return false;
+  }
+}
+function summary(){
+  const ok=files.filter(Boolean).length,bad=urls.length-ok;
+  cnt.textContent=`${urls.length}개 중 ${ok}개 준비 완료`+(bad?` · 실패 ${bad}개`:'');
+  zipBox.hidden=!ok;retryAll.hidden=!bad;
+}
+list.addEventListener('click',async e=>{
+  const b=e.target.closest('.rt');if(!b)return;
+  b.disabled=true;await processItem(+b.dataset.i);summary();
+});
+retryAll.addEventListener('click',async()=>{
+  retryAll.disabled=true;btn.disabled=true;
+  const idx=urls.map((u,i)=>files[i]?-1:i).filter(i=>i>=0);
+  for(let k=0;k<idx.length;k++){await processItem(idx[k]);if(k<idx.length-1)await sleep(1500)}
+  retryAll.disabled=false;btn.disabled=false;summary();
+});
+btn.addEventListener('click',async()=>{
+  urls=parse();
+  if(!urls.length){cnt.textContent='틱톡·도우인 주소를 찾지 못했어요';return}
+  hdSel=$('#q').value==='hd';
+  btn.disabled=true;files=[];zipBox.hidden=true;retryAll.hidden=true;
+  list.innerHTML=urls.map((u,i)=>`<li class="item"><span class="num">${i+1}</span><div><div class="t">대기 중</div><div class="u">${esc(u)}</div><div class="why"></div><div class="bar"><i></i></div></div><span class="st">대기</span></li>`).join('');
+  for(let i=0;i<urls.length;i++){
+    await processItem(i);
     if(i<urls.length-1)await sleep(1500);
   }
-  cnt.textContent=`${urls.length}개 중 ${ok}개 준비 완료 · 아래에서 저장하세요`;
-  zipBox.hidden=!ok;
+  summary();
   btn.disabled=false;
 });
 }
