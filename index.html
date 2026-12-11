@@ -45,7 +45,7 @@ button{font:inherit;font-weight:700;min-height:44px;padding:0 20px;border-radius
 <body>
 <div class="wrap">
   <h1><span>틱톡·도우인</span> 일괄 다운로더</h1>
-  <p class="sub">틱톡이나 도우인 주소를 한 줄에 하나씩 붙여 넣고 시작을 누르면 차례대로 내려받습니다.</p>
+  <p class="sub">틱톡이나 도우인 주소를 붙여 넣고(줄바꿈·띄어쓰기 없이 붙여도 됩니다) 시작을 누르면 차례대로 내려받습니다.</p>
 
   <div class="card">
     <textarea id="urls" placeholder="https://www.tiktok.com/@user/video/1234567890&#10;https://vt.tiktok.com/ZSxxxxxx/&#10;https://v.douyin.com/xxxxxxx/"></textarea>
@@ -86,10 +86,10 @@ try{ta.value=localStorage.getItem('tt-urls')||''}catch(e){}
 
 function parse(){
   const seen=new Set(),out=[];
-  for(const line of ta.value.split(/\r?\n/)){
-    const m=line.match(/https?:\/\/[^\s"'<>]+/i);
-    if(!m||!/(tiktok\.com|douyin\.com)/i.test(m[0]))continue;
-    const u=m[0].replace(/[),.]+$/,'');
+  const re=/https?:\/\/[^\s"'<>\u0080-￿]+?(?=https?:\/\/|[\s"'<>\u0080-￿]|$)/gi;
+  for(const m of ta.value.matchAll(re)){
+    const u=m[0].replace(/[),.;!]+$/,'');
+    if(!/(tiktok\.com|douyin\.com)/i.test(u))continue;
     if(!seen.has(u)){seen.add(u);out.push(u)}
   }
   return out;
